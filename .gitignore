@@ -1,0 +1,6 @@
+node_modules/
+dist/
+output/web-game*/
+scripts/web_game_playwright_client.js
+.DS_Store
+*.log

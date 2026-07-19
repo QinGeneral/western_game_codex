@@ -1,0 +1,17 @@
+{
+  "name": "dustwater-crossing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "build:pages": "vite build --base=/western_game_codex/",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "playwright": "^1.61.1",
+    "three": "^0.185.1",
+    "vite": "^8.1.5"
+  }
+}

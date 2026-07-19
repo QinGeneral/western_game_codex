@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="尘水渡口：原创第三人称西部 3D 游戏原型"
+    />
+    <title>尘水渡口 · Dustwater Crossing</title>
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <main id="game-shell">
+      <canvas id="game-canvas" aria-label="尘水渡口 3D 游戏画面"></canvas>
+
+      <section id="start-screen" class="screen screen--visible">
+        <div class="screen__shade"></div>
+        <div class="start-panel">
+          <p class="eyebrow">A FRONTIER PROTOTYPE</p>
+          <h1>尘水渡口</h1>
+          <p class="title-en">DUSTWATER CROSSING</p>
+          <div class="rule"></div>
+          <p class="intro">
+            暴雨刚过，铁路正在改变这片河谷。骑上你的马，穿过泥泞主路，
+            去看看这座镇子究竟在隐瞒什么。
+          </p>
+          <div class="controls-grid" aria-label="游戏操作">
+            <span><kbd>WASD</kbd> / 方向键</span><strong>移动</strong>
+            <span><kbd>Shift</kbd></span><strong>奔跑 / 催马</strong>
+            <span><kbd>E</kbd> / 空格</span><strong>互动 / 上下马</strong>
+            <span><kbd>右键</kbd> + <kbd>左键</kbd></span><strong>瞄准 / 射击</strong>
+            <span><kbd>Q</kbd> + <kbd>左键</kbd></span><strong>死亡之眼 / 标记</strong>
+            <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span><strong>切换武器</strong>
+            <span><kbd>R</kbd></span><strong>装填</strong>
+            <span><kbd>M</kbd></span><strong>静音 / 开启音效</strong>
+            <span><kbd>Esc</kbd></span><strong>暂停</strong>
+          </div>
+          <div class="start-actions">
+            <button id="start-btn" class="primary-btn" type="button">
+              踏入边境
+            </button>
+            <button id="continue-btn" class="ghost-btn" type="button" hidden>
+              继续旅途
+            </button>
+          </div>
+          <p id="save-summary" class="save-summary" hidden></p>
+          <p class="start-note">建议开启声音体验风声与酒馆钢琴 · F 切换全屏</p>
+        </div>
+      </section>
+
+      <section id="pause-screen" class="screen" aria-hidden="true">
+        <div class="pause-panel">
+          <p class="eyebrow">GAME PAUSED</p>
+          <h2>旅途暂歇</h2>
+          <div class="pause-actions">
+            <button id="resume-btn" class="primary-btn" type="button">继续</button>
+            <button id="save-btn" class="ghost-btn" type="button">保存进度</button>
+            <button id="load-btn" class="ghost-btn" type="button">读取进度</button>
+            <button id="restart-btn" class="ghost-btn" type="button">重新开始</button>
+          </div>
+          <p id="pause-save-summary" class="save-summary"></p>
+        </div>
+      </section>
+
+      <section id="shop-screen" class="shop-screen" aria-hidden="true">
+        <div class="shop-backdrop"></div>
+        <div class="shop-panel">
+          <header class="shop-header">
+            <div>
+              <p class="eyebrow">HOLT GUNS · DUSTWATER</p>
+              <h2>霍尔特枪械铺</h2>
+              <p>枪靠得住，人才能活着回来。</p>
+            </div>
+            <div class="shop-balance">
+              <span>随身现金</span>
+              <strong id="shop-balance">$0</strong>
+            </div>
+          </header>
+          <div id="shop-items" class="shop-items" aria-label="枪械铺商品"></div>
+          <footer class="shop-footer">
+            <p id="shop-message" aria-live="polite">挑一件趁手的。弹药概不赊账。</p>
+            <button id="shop-close" class="ghost-btn" type="button">
+              离开枪械铺 <kbd>Esc</kbd>
+            </button>
+          </footer>
+        </div>
+      </section>
+
+      <section id="hud" aria-hidden="true">
+        <div id="dead-eye-overlay" class="dead-eye-overlay" aria-hidden="true"></div>
+        <div class="hud-top">
+          <div class="objective-card">
+            <span class="hud-label">当前目标</span>
+            <strong id="objective-text">找到你的马</strong>
+          </div>
+          <div id="compass" class="compass">
+            <span>W</span><strong id="compass-heading">N</strong><span>E</span>
+          </div>
+        </div>
+
+        <div id="reticle" class="reticle" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </div>
+        <div id="dead-eye-status" class="dead-eye-status" aria-live="polite"></div>
+
+        <div id="interaction-prompt" class="interaction-prompt" aria-live="polite">
+          <kbd>E</kbd><span>上马</span>
+        </div>
+
+        <div id="toast" class="toast" aria-live="polite"></div>
+        <div id="save-indicator" class="save-indicator" aria-live="polite"></div>
+        <div id="dialogue-panel" class="dialogue-panel" aria-live="polite">
+          <span id="dialogue-speaker" class="dialogue-speaker"></span>
+          <p id="dialogue-text"></p>
+          <small><kbd>E</kbd> / 空格继续 <b id="dialogue-progress"></b></small>
+        </div>
+        <div id="damage-vignette" class="damage-vignette" aria-hidden="true"></div>
+
+        <div class="hud-bottom">
+          <div class="vitals">
+            <div class="vital">
+              <span>体力</span>
+              <div class="meter"><i id="stamina-fill"></i></div>
+            </div>
+            <div class="vital">
+              <span>生命</span>
+              <div class="meter meter--health"><i id="health-fill"></i></div>
+            </div>
+            <div class="vital">
+              <span>死亡之眼</span>
+              <div class="meter meter--dead-eye"><i id="dead-eye-fill"></i></div>
+            </div>
+          </div>
+
+          <div class="weapon-status">
+            <span id="money-display" class="money-display">$0</span>
+            <div class="weapon-copy">
+              <span id="weapon-name">边境左轮</span>
+              <small id="weapon-statline">伤害 1 · 射程 80</small>
+            </div>
+            <strong><b id="ammo-current">6</b><small>/ <span id="ammo-reserve">36</span></small></strong>
+          </div>
+          <div id="weapon-slots" class="weapon-slots" aria-label="武器槽"></div>
+        </div>
+      </section>
+
+      <div class="grain" aria-hidden="true"></div>
+      <div class="letterbox letterbox--top" aria-hidden="true"></div>
+      <div class="letterbox letterbox--bottom" aria-hidden="true"></div>
+    </main>
+  </body>
+</html>
