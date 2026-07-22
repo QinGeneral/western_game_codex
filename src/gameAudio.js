@@ -15,6 +15,7 @@ export class GameAudio {
     this.pianoGain = null;
     this.active = false;
     this.muted = false;
+    this.volume = 1;
     this.userActivated = false;
     this.nextPianoTime = 0;
     this.lastHorseNeighTime = -Infinity;
@@ -53,7 +54,7 @@ export class GameAudio {
       const context = this.context;
 
       this.masterGain = context.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.78;
+      this.masterGain.gain.value = this.muted ? 0 : 0.78 * this.volume;
 
       const compressor = context.createDynamicsCompressor();
       compressor.threshold.value = -18;
@@ -164,12 +165,24 @@ export class GameAudio {
     void this.unlock();
     if (this.context && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(
-        muted ? 0 : 0.78,
+        muted ? 0 : 0.78 * this.volume,
         this.context.currentTime,
         0.025,
       );
     }
     return this.muted;
+  }
+
+  setVolume(volume) {
+    this.volume = clamp(Number(volume) || 0, 0, 1);
+    if (this.context && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(
+        this.muted ? 0 : 0.78 * this.volume,
+        this.context.currentTime,
+        0.025,
+      );
+    }
+    return this.volume;
   }
 
   toggleMuted() {
@@ -475,6 +488,7 @@ export class GameAudio {
       contextState: this.context?.state ?? "not-created",
       unlocked: this.userActivated && this.context?.state === "running",
       muted: this.muted,
+      volume: this.volume,
       active: this.active,
     };
   }

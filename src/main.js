@@ -55,6 +55,12 @@ const resumeButton = document.querySelector("#resume-btn");
 const saveButton = document.querySelector("#save-btn");
 const loadButton = document.querySelector("#load-btn");
 const restartButton = document.querySelector("#restart-btn");
+const qualitySelect = document.querySelector("#quality-select");
+const qualityStatus = document.querySelector("#quality-status");
+const sensitivityInput = document.querySelector("#sensitivity-input");
+const sensitivityValue = document.querySelector("#sensitivity-value");
+const volumeInput = document.querySelector("#volume-input");
+const volumeValue = document.querySelector("#volume-value");
 const saveSummary = document.querySelector("#save-summary");
 const pauseSaveSummary = document.querySelector("#pause-save-summary");
 const hud = document.querySelector("#hud");
@@ -83,6 +89,104 @@ const saveIndicator = document.querySelector("#save-indicator");
 
 const SAVE_KEY = "dustwater-crossing-save-v1";
 const SAVE_VERSION = 1;
+const SETTINGS_KEY = "dustwater-crossing-settings-v1";
+const GRAPHICS_PRESETS = Object.freeze({
+  performance: Object.freeze({
+    label: "流畅",
+    pixelRatio: 1,
+    shadows: false,
+    effectDensity: 0.5,
+  }),
+  balanced: Object.freeze({
+    label: "平衡",
+    pixelRatio: 1.35,
+    shadows: true,
+    effectDensity: 0.75,
+  }),
+  quality: Object.freeze({
+    label: "高质量",
+    pixelRatio: 1.75,
+    shadows: true,
+    effectDensity: 1,
+  }),
+});
+const GRAPHICS_MODES = new Set(["auto", ...Object.keys(GRAPHICS_PRESETS)]);
+
+function initialAutoQuality() {
+  const cores = navigator.hardwareConcurrency ?? 8;
+  const memory = navigator.deviceMemory ?? 8;
+  return cores <= 4 || memory <= 4 ? "performance" : "balanced";
+}
+
+function readRuntimeSettings() {
+  const defaults = {
+    graphicsMode: "auto",
+    mouseSensitivity: 1,
+    masterVolume: 1,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null");
+    if (!saved || typeof saved !== "object") return defaults;
+    const graphicsMode = GRAPHICS_MODES.has(saved.graphicsMode)
+      ? saved.graphicsMode
+      : defaults.graphicsMode;
+    return {
+      graphicsMode,
+      mouseSensitivity: THREE.MathUtils.clamp(
+        Number(saved.mouseSensitivity) || defaults.mouseSensitivity,
+        0.5,
+        1.8,
+      ),
+      masterVolume: THREE.MathUtils.clamp(
+        Number.isFinite(Number(saved.masterVolume))
+          ? Number(saved.masterVolume)
+          : defaults.masterVolume,
+        0,
+        1,
+      ),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+const runtimeSettings = {
+  ...readRuntimeSettings(),
+  effectiveQuality: "balanced",
+  measuredFps: null,
+};
+runtimeSettings.effectiveQuality =
+  runtimeSettings.graphicsMode === "auto"
+    ? initialAutoQuality()
+    : runtimeSettings.graphicsMode;
+gameAudio.setVolume(runtimeSettings.masterVolume);
+
+const adaptiveGraphics = {
+  elapsed: 0,
+  frames: 0,
+  lowWindows: 0,
+  highWindows: 0,
+  cooldown: 0,
+};
+
+function activeGraphicsPreset() {
+  return GRAPHICS_PRESETS[runtimeSettings.effectiveQuality];
+}
+
+function saveRuntimeSettings() {
+  try {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({
+        graphicsMode: runtimeSettings.graphicsMode,
+        mouseSensitivity: runtimeSettings.mouseSensitivity,
+        masterVolume: runtimeSettings.masterVolume,
+      }),
+    );
+  } catch {
+    // Private browsing or a full storage quota should not block play.
+  }
+}
 const MAX_WEAPON_RESERVE = 180;
 const WEAPON_DEFINITIONS = Object.freeze({
   revolver: Object.freeze({
@@ -190,8 +294,7 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance",
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = activeGraphicsPreset().shadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2541,14 +2644,18 @@ function createShotLine(start, end, hit) {
   scene.add(muzzleFlash);
   transientEffects.push(muzzleFlash);
 
-  const flash = new THREE.PointLight(0xffb45c, 8, 8, 2);
-  flash.position.copy(start);
-  flash.userData.life = 0.075;
-  flash.userData.maxLife = 0.075;
-  scene.add(flash);
-  transientEffects.push(flash);
+  const effectDensity = activeGraphicsPreset().effectDensity;
+  if (effectDensity > 0.5) {
+    const flash = new THREE.PointLight(0xffb45c, 8, 8, 2);
+    flash.position.copy(start);
+    flash.userData.life = 0.075;
+    flash.userData.maxLife = 0.075;
+    scene.add(flash);
+    transientEffects.push(flash);
+  }
 
-  for (let index = 0; index < 2; index += 1) {
+  const smokeCount = effectDensity >= 0.75 ? 2 : 1;
+  for (let index = 0; index < smokeCount; index += 1) {
     const smoke = new THREE.Mesh(
       new THREE.SphereGeometry(0.09 + index * 0.025, 8, 6),
       new THREE.MeshBasicMaterial({
@@ -2599,8 +2706,9 @@ function createShotLine(start, end, hit) {
     if (sparkRight.lengthSq() < 0.001) sparkRight.set(1, 0, 0);
     sparkRight.normalize();
     const sparkUp = new THREE.Vector3().crossVectors(sparkRight, direction).normalize();
-    for (let index = 0; index < 8; index += 1) {
-      const angle = (index / 8) * Math.PI * 2;
+    const sparkCount = Math.max(4, Math.round(8 * effectDensity));
+    for (let index = 0; index < sparkCount; index += 1) {
+      const angle = (index / sparkCount) * Math.PI * 2;
       const length = 0.18 + (index % 3) * 0.08;
       const radial = sparkRight
         .clone()
@@ -5173,77 +5281,133 @@ function maybeAutoSave(dt) {
   }
 }
 
+const INTERACTION_LABELS = Object.freeze({
+  mount: "上马",
+  dismount: "下马",
+  "accept-bounty": "听取警长简报",
+  "loot-bounty": "搜取首领信物",
+  "turn-in-bounty": "向警长复命",
+  "talk-informant": "与艾达交谈",
+  "read-telegram": "救助线务员",
+  "inspect-bridge": "调查铁路证据",
+  "board-train": "登上午夜列车",
+  "reboard-train": "重新登上列车",
+  "leave-train": "下火车",
+  "train-door-locked": "车门已封锁",
+  "inspect-manifest": "检查邮件车清单",
+  "confront-m": "与莫罗对质",
+  "deliver-deeds": "将地契交给露丝",
+  "ranch-aftermath": "商议战后安排",
+  "choose-witness": "让莫罗赴州首府作证",
+  "choose-custody": "将莫罗移交贝尔警长",
+  "open-gunsmith": "进入霍尔特枪械铺",
+});
+const hudCache = new WeakMap();
+
+function setHudValue(element, key, value, apply) {
+  let elementCache = hudCache.get(element);
+  if (!elementCache) {
+    elementCache = new Map();
+    hudCache.set(element, elementCache);
+  }
+  if (Object.is(elementCache.get(key), value)) return;
+  elementCache.set(key, value);
+  apply(value);
+}
+
+function setHudText(element, value) {
+  setHudValue(element, "text", value, (next) => {
+    element.textContent = next;
+  });
+}
+
+function setHudClass(element, className, enabled) {
+  setHudValue(element, `class:${className}`, enabled, (next) => {
+    element.classList.toggle(className, next);
+  });
+}
+
 function updateHud() {
   const definition = activeWeaponDefinition();
-  objectiveText.textContent = objectiveLabel();
-  staminaFill.style.width = `${state.stamina}%`;
-  healthFill.style.width = `${state.health}%`;
-  deadEyeFill.style.width = `${state.deadEye}%`;
-  ammoCurrent.textContent = state.reloadTimer > 0 ? "…" : String(state.ammo);
-  ammoReserve.textContent = String(state.reserveAmmo);
-  moneyDisplay.textContent = `$${state.money}`;
-  weaponName.textContent = `${definition.slot} · ${definition.name}`;
-  weaponStatline.textContent =
-    `伤害 ${definition.damage} · 射程 ${definition.range} · 装填 ${definition.reloadTime.toFixed(2)}秒`;
-  const slotMarkup = WEAPON_IDS.map((id) => {
-    const slotDefinition = WEAPON_DEFINITIONS[id];
-    const inventory = state.weapons[id];
-    return `<span class="weapon-slot ${id === state.activeWeaponId ? "is-active" : ""} ${inventory.owned ? "" : "is-locked"}"><b>${slotDefinition.slot}</b><span>${inventory.owned ? slotDefinition.name.replace("河谷", "").replace("双管", "") : "未拥有"}</span></span>`;
-  }).join("");
-  if (weaponSlots.innerHTML !== slotMarkup) weaponSlots.innerHTML = slotMarkup;
-  compassHeading.textContent = directionLabel();
-  damageVignette.style.opacity = String(state.damageFlash * 0.88);
-  deadEyeStatus.textContent = state.deadEyeVolley
-    ? `死亡之眼 · 处决中（剩余 ${deadEyeMarks.length}）`
-    : `死亡之眼 · 已标记 ${deadEyeMarks.length} · 松开 Q 连射`;
-  deadEyeStatus.classList.toggle(
+  setHudText(objectiveText, objectiveLabel());
+  setHudValue(staminaFill, "width", state.stamina, (value) => {
+    staminaFill.style.width = `${value}%`;
+  });
+  setHudValue(healthFill, "width", state.health, (value) => {
+    healthFill.style.width = `${value}%`;
+  });
+  setHudValue(deadEyeFill, "width", state.deadEye, (value) => {
+    deadEyeFill.style.width = `${value}%`;
+  });
+  setHudText(ammoCurrent, state.reloadTimer > 0 ? "…" : String(state.ammo));
+  setHudText(ammoReserve, String(state.reserveAmmo));
+  setHudText(moneyDisplay, `$${state.money}`);
+  setHudText(weaponName, `${definition.slot} · ${definition.name}`);
+  setHudText(
+    weaponStatline,
+    `伤害 ${definition.damage} · 射程 ${definition.range} · 装填 ${definition.reloadTime.toFixed(2)}秒`,
+  );
+
+  const weaponSlotSignature = `${state.activeWeaponId}:${WEAPON_IDS.map(
+    (id) => Number(state.weapons[id].owned),
+  ).join("")}`;
+  setHudValue(weaponSlots, "signature", weaponSlotSignature, () => {
+    weaponSlots.innerHTML = WEAPON_IDS.map((id) => {
+      const slotDefinition = WEAPON_DEFINITIONS[id];
+      const inventory = state.weapons[id];
+      return `<span class="weapon-slot ${id === state.activeWeaponId ? "is-active" : ""} ${inventory.owned ? "" : "is-locked"}"><b>${slotDefinition.slot}</b><span>${inventory.owned ? slotDefinition.name.replace("河谷", "").replace("双管", "") : "未拥有"}</span></span>`;
+    }).join("");
+  });
+  setHudText(compassHeading, directionLabel());
+  setHudValue(damageVignette, "opacity", state.damageFlash, (value) => {
+    damageVignette.style.opacity = String(value * 0.88);
+  });
+  setHudText(
+    deadEyeStatus,
+    state.deadEyeVolley
+      ? `死亡之眼 · 处决中（剩余 ${deadEyeMarks.length}）`
+      : `死亡之眼 · 已标记 ${deadEyeMarks.length} · 松开 Q 连射`,
+  );
+  setHudClass(
+    deadEyeStatus,
     "is-visible",
     state.deadEyeActive || state.deadEyeVolley,
   );
 
   const hasInteraction = Boolean(state.interaction);
-  interactionPrompt.classList.toggle("is-visible", hasInteraction);
-  if (state.interaction === "mount") interactionText.textContent = "上马";
-  if (state.interaction === "dismount") interactionText.textContent = "下马";
-  if (state.interaction === "accept-bounty") interactionText.textContent = "听取警长简报";
-  if (state.interaction === "loot-bounty") interactionText.textContent = "搜取首领信物";
-  if (state.interaction === "turn-in-bounty") interactionText.textContent = "向警长复命";
-  if (state.interaction === "talk-informant") interactionText.textContent = "与艾达交谈";
-  if (state.interaction === "read-telegram") interactionText.textContent = "救助线务员";
-  if (state.interaction === "inspect-bridge") interactionText.textContent = "调查铁路证据";
-  if (state.interaction === "board-train") interactionText.textContent = "登上午夜列车";
-  if (state.interaction === "reboard-train") interactionText.textContent = "重新登上列车";
-  if (state.interaction === "leave-train") interactionText.textContent = "下火车";
-  if (state.interaction === "train-door-locked") interactionText.textContent = "车门已封锁";
-  if (state.interaction === "inspect-manifest") interactionText.textContent = "检查邮件车清单";
-  if (state.interaction === "confront-m") interactionText.textContent = "与莫罗对质";
-  if (state.interaction === "deliver-deeds") interactionText.textContent = "将地契交给露丝";
-  if (state.interaction === "ranch-aftermath") interactionText.textContent = "商议战后安排";
-  if (state.interaction === "choose-witness") interactionText.textContent = "让莫罗赴州首府作证";
-  if (state.interaction === "choose-custody") interactionText.textContent = "将莫罗移交贝尔警长";
-  if (state.interaction === "open-gunsmith") interactionText.textContent = "进入霍尔特枪械铺";
+  setHudClass(interactionPrompt, "is-visible", hasInteraction);
+  if (hasInteraction) {
+    setHudText(interactionText, INTERACTION_LABELS[state.interaction] ?? "互动");
+  }
 
   const dialogueLine = currentDialogueLine();
-  dialoguePanel.classList.toggle("is-visible", Boolean(dialogueLine));
+  setHudClass(dialoguePanel, "is-visible", Boolean(dialogueLine));
   if (dialogueLine) {
     const lines = STORY_DIALOGUES[state.dialogue.id];
-    dialogueSpeaker.textContent = dialogueLine.speaker;
-    dialogueText.textContent = dialogueLine.text;
-    dialogueProgress.textContent = `${state.dialogue.index + 1} / ${lines.length}`;
+    setHudText(dialogueSpeaker, dialogueLine.speaker);
+    setHudText(dialogueText, dialogueLine.text);
+    setHudText(
+      dialogueProgress,
+      `${state.dialogue.index + 1} / ${lines.length}`,
+    );
   }
 
   const reticleVisible = state.mode === "playing" && !state.dialogue;
-  reticle.classList.toggle("is-visible", reticleVisible);
-  reticle.classList.toggle("is-aiming", state.aiming);
-  reticle.classList.toggle("is-firing", state.recoil > 0.12);
-  reticle.classList.toggle(
+  setHudClass(reticle, "is-visible", reticleVisible);
+  setHudClass(reticle, "is-aiming", state.aiming);
+  setHudClass(reticle, "is-firing", state.recoil > 0.12);
+  setHudClass(
+    reticle,
     "is-shotgun",
     definition.id === "shotgun" && state.aiming,
   );
-  reticle.setAttribute("aria-hidden", String(!reticleVisible));
-  gameShell.classList.toggle("is-aiming", state.aiming);
-  gameShell.classList.toggle("is-dialogue", Boolean(state.dialogue));
-  gameShell.classList.toggle(
+  setHudValue(reticle, "aria-hidden", !reticleVisible, (hidden) => {
+    reticle.setAttribute("aria-hidden", String(hidden));
+  });
+  setHudClass(gameShell, "is-aiming", state.aiming);
+  setHudClass(gameShell, "is-dialogue", Boolean(state.dialogue));
+  setHudClass(
+    gameShell,
     "is-dead-eye",
     state.deadEyeActive || state.deadEyeVolley,
   );
@@ -5394,6 +5558,96 @@ function resize() {
   renderer.setSize(width, height, false);
 }
 
+function updateSettingsUi() {
+  const preset = activeGraphicsPreset();
+  const fpsLabel = runtimeSettings.measuredFps
+    ? ` · ${Math.round(runtimeSettings.measuredFps)} FPS`
+    : "";
+  qualitySelect.value = runtimeSettings.graphicsMode;
+  sensitivityInput.value = String(runtimeSettings.mouseSensitivity);
+  volumeInput.value = String(runtimeSettings.masterVolume);
+  sensitivityValue.value = `${Math.round(runtimeSettings.mouseSensitivity * 100)}%`;
+  volumeValue.value = `${Math.round(runtimeSettings.masterVolume * 100)}%`;
+  qualityStatus.textContent =
+    runtimeSettings.graphicsMode === "auto"
+      ? `自动 · 当前${preset.label}${fpsLabel}`
+      : `${preset.label}${fpsLabel}`;
+}
+
+function applyGraphicsQuality({ notifyUser = false } = {}) {
+  const preset = activeGraphicsPreset();
+  renderer.shadowMap.enabled = preset.shadows;
+  renderer.setPixelRatio(
+    Math.min(window.devicePixelRatio || 1, preset.pixelRatio),
+  );
+  resize();
+  updateSettingsUi();
+  if (notifyUser && state.mode !== "menu") {
+    showToast(`画质已调整为${preset.label}`);
+  }
+}
+
+function selectGraphicsMode(mode) {
+  if (!GRAPHICS_MODES.has(mode)) return;
+  runtimeSettings.graphicsMode = mode;
+  runtimeSettings.effectiveQuality = mode === "auto" ? initialAutoQuality() : mode;
+  adaptiveGraphics.elapsed = 0;
+  adaptiveGraphics.frames = 0;
+  adaptiveGraphics.lowWindows = 0;
+  adaptiveGraphics.highWindows = 0;
+  adaptiveGraphics.cooldown = 6;
+  saveRuntimeSettings();
+  applyGraphicsQuality();
+}
+
+function updateAdaptiveGraphics(dt) {
+  if (state.mode !== "playing" || document.hidden) return;
+  adaptiveGraphics.elapsed += dt;
+  adaptiveGraphics.frames += 1;
+  adaptiveGraphics.cooldown = Math.max(0, adaptiveGraphics.cooldown - dt);
+  if (adaptiveGraphics.elapsed < 3) return;
+
+  runtimeSettings.measuredFps =
+    adaptiveGraphics.frames / adaptiveGraphics.elapsed;
+  adaptiveGraphics.elapsed = 0;
+  adaptiveGraphics.frames = 0;
+  updateSettingsUi();
+
+  if (
+    runtimeSettings.graphicsMode !== "auto" ||
+    adaptiveGraphics.cooldown > 0
+  ) return;
+
+  if (runtimeSettings.measuredFps < 32) {
+    adaptiveGraphics.lowWindows += 1;
+    adaptiveGraphics.highWindows = 0;
+  } else if (runtimeSettings.measuredFps > 54) {
+    adaptiveGraphics.highWindows += 1;
+    adaptiveGraphics.lowWindows = 0;
+  } else {
+    adaptiveGraphics.lowWindows = 0;
+    adaptiveGraphics.highWindows = 0;
+  }
+
+  if (
+    runtimeSettings.effectiveQuality === "balanced" &&
+    adaptiveGraphics.lowWindows >= 2
+  ) {
+    runtimeSettings.effectiveQuality = "performance";
+    adaptiveGraphics.lowWindows = 0;
+    adaptiveGraphics.cooldown = 12;
+    applyGraphicsQuality({ notifyUser: true });
+  } else if (
+    runtimeSettings.effectiveQuality === "performance" &&
+    adaptiveGraphics.highWindows >= 3
+  ) {
+    runtimeSettings.effectiveQuality = "balanced";
+    adaptiveGraphics.highWindows = 0;
+    adaptiveGraphics.cooldown = 12;
+    applyGraphicsQuality({ notifyUser: true });
+  }
+}
+
 startButton.addEventListener("click", startGame);
 continueButton.addEventListener("click", () => {
   void gameAudio.unlock();
@@ -5409,6 +5663,23 @@ loadButton.addEventListener("click", () => {
   loadProgress();
 });
 restartButton.addEventListener("click", resetGame);
+qualitySelect.addEventListener("change", () => {
+  selectGraphicsMode(qualitySelect.value);
+});
+sensitivityInput.addEventListener("input", () => {
+  runtimeSettings.mouseSensitivity = THREE.MathUtils.clamp(
+    Number(sensitivityInput.value),
+    0.5,
+    1.8,
+  );
+  saveRuntimeSettings();
+  updateSettingsUi();
+});
+volumeInput.addEventListener("input", () => {
+  runtimeSettings.masterVolume = gameAudio.setVolume(volumeInput.value);
+  saveRuntimeSettings();
+  updateSettingsUi();
+});
 shopCloseButton.addEventListener("click", closeGunsmith);
 shopItems.addEventListener("click", (event) => {
   const button = event.target.closest("[data-shop-action][data-shop-id]");
@@ -5445,16 +5716,19 @@ window.addEventListener("mouseup", (event) => {
 window.addEventListener("mousemove", (event) => {
   if (state.mode !== "playing") return;
   if (document.pointerLockElement === canvas || state.aiming) {
-    state.cameraYaw -= event.movementX * 0.0024;
+    state.cameraYaw -=
+      event.movementX * 0.0024 * runtimeSettings.mouseSensitivity;
     if (state.aiming) {
       state.aimElevation = THREE.MathUtils.clamp(
-        state.aimElevation - event.movementY * 0.0025,
+        state.aimElevation -
+          event.movementY * 0.0025 * runtimeSettings.mouseSensitivity,
         -0.3,
         0.42,
       );
     } else {
       state.cameraPitch = THREE.MathUtils.clamp(
-        state.cameraPitch + event.movementY * 0.0019,
+        state.cameraPitch +
+          event.movementY * 0.0019 * runtimeSettings.mouseSensitivity,
         0.12,
         0.72,
       );
@@ -5744,6 +6018,19 @@ window.render_game_to_text = () => {
       stage: currentSave?.game?.stage ?? null,
       objective: currentSave?.summary?.objective ?? null,
       lastAction: lastSaveAction,
+    },
+    performance: {
+      graphicsMode: runtimeSettings.graphicsMode,
+      effectiveQuality: runtimeSettings.effectiveQuality,
+      presetLabel: activeGraphicsPreset().label,
+      measuredFps: runtimeSettings.measuredFps
+        ? Number(runtimeSettings.measuredFps.toFixed(1))
+        : null,
+      pixelRatio: renderer.getPixelRatio(),
+      shadows: renderer.shadowMap.enabled,
+      effectDensity: activeGraphicsPreset().effectDensity,
+      mouseSensitivity: runtimeSettings.mouseSensitivity,
+      masterVolume: runtimeSettings.masterVolume,
     },
     audio: gameAudio.getState(),
     world: {
@@ -6593,16 +6880,18 @@ window.advanceTime = async (ms) => {
 
 let previousFrameTime = performance.now();
 function animationLoop(now = performance.now()) {
-  const dt = Math.min((now - previousFrameTime) / 1000, 0.05);
+  const frameDt = Math.max(0, (now - previousFrameTime) / 1000);
+  const dt = Math.min(frameDt, 0.05);
   previousFrameTime = now;
   if (!manualControl) {
     update(dt);
+    updateAdaptiveGraphics(frameDt);
     render();
   }
   requestAnimationFrame(animationLoop);
 }
 
-resize();
+applyGraphicsQuality();
 updateCamera(1, true);
 refreshSaveUi();
 render();
